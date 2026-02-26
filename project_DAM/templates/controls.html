@@ -1,0 +1,331 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col-12">
+        <div class="glass-card d-flex justify-content-between align-items-center">
+            <div>
+                <h2 class="fw-800 mb-0">GATE CONTROL <span class="text-primary">CENTER</span></h2>
+                <div class="d-flex align-items-center gap-2 mt-1">
+                    <p class="text-muted mb-0">Manual override and precise positioning for Gates 1-8</p>
+                    <span id="auto-spillway-badge"
+                        class="badge bg-danger d-none animate__animated animate__flash animate__infinite">
+                        <i class="bi bi-robot me-1"></i> AUTO-SPILLWAY ACTIVE
+                    </span>
+                </div>
+            </div>
+            <div class="d-flex gap-3">
+                <button id="siren-btn" onclick="toggleSiren()" class="btn btn-outline-warning btn-lg px-4 fw-bold">
+                    <i class="bi bi-volume-up me-2"></i> SIREN: OFF
+                </button>
+                <button onclick="masterStart()" class="btn btn-primary btn-lg px-4 fw-bold">
+                    <i class="bi bi-play-circle me-2"></i> MASTER START
+                </button>
+                <button onclick="emergencyStop()" class="btn btn-danger btn-lg px-4 fw-bold">
+                    <i class="bi bi-slash-circle me-2"></i> EMERGENCY SHUTOFF
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4" id="gate-container">
+    {% for i in range(8) %}
+    <div class="col-md-3">
+        <div class="glass-card gate-card" id="gate-card-{{ i }}">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h5 class="fw-bold mb-0">GATE {{ i + 1 }}</h5>
+                <span id="gate-val-text-{{ i }}" class="badge bg-primary">0%</span>
+            </div>
+
+            <div class="text-center py-4">
+                <div class="gate-visual-wrapper mb-3"
+                    style="height: 120px; background: rgba(0,0,0,0.2); border-radius: 8px; position: relative; overflow: hidden;">
+                    <div id="gate-visual-{{ i }}"
+                        style="position: absolute; bottom: 0; width: 100%; height: 0%; background: linear-gradient(to top, var(--success), var(--primary-color)); transition: height 0.5s ease;">
+                    </div>
+                </div>
+
+                <div class="water-flow-container mb-3" id="flow-container-{{ i }}">
+                    <div class="water-stream" id="stream-{{ i }}"></div>
+                    <div id="particles-{{ i }}"></div>
+                </div>
+
+                <div class="d-flex justify-content-between gap-2 mb-3">
+                    <button onclick="promptGatePosition({{ i }}, 'OPEN')"
+                        class="btn btn-outline-primary btn-sm w-50 fw-bold">
+                        <i class="bi bi-box-arrow-up me-1"></i> OPEN
+                    </button>
+                    <button onclick="promptGatePosition({{ i }}, 'CLOSE')"
+                        class="btn btn-outline-danger btn-sm w-50 fw-bold">
+                        <i class="bi bi-box-arrow-down me-1"></i> CLOSE
+                    </button>
+                </div>
+
+                <input type="range" class="form-range" id="gate-{{ i }}" min="0" max="100" value="0"
+                    oninput="updateGateValue({{ i }}, this.value)" onchange="sendGateUpdate({{ i }}, this.value)">
+
+                <div class="d-flex justify-content-between mt-2 small text-muted">
+                    <span>CLOSED</span>
+                    <span>OPEN</span>
+                </div>
+            </div>
+
+            <div class="mt-3 pt-3 border-top border-secondary opacity-50 small text-center">
+                Estimated Flow: <span id="gate-flow-{{ i }}">0.0</span> m³/s
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+
+<div class="row mt-4">
+    <div class="col-12 text-center">
+        <div class="glass-card py-3">
+            <span class="text-muted"><i class="bi bi-info-circle me-2"></i> Logic uses the Orifice Flow Equation Q = Cd
+                × A × √(2gh) for real-time validation.</span>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const socket = io();
+
+    let systemData = { reservoir_level: 35.0, tailwater_level: 5.0 };
+
+    function updateGateValue(id, val) {
+        const value = parseFloat(val);
+        document.getElementById(`gate-val-text-${id}`).innerText = value + '%';
+        document.getElementById(`gate-visual-${id}`).style.height = value + '%';
+
+        // Q = Cd * A * sqrt(2 * g * h)
+        const Cd = 0.85;
+        const g = 9.81;
+        const gateWidth = 5.0;
+        const maxGateHeight = 10.0;
+
+        const openingHeight = (value / 100.0) * maxGateHeight;
+        const Area = gateWidth * openingHeight;
+        const resLevel = systemData.reservoir_level || 35.0;
+        const head = resLevel - (openingHeight / 2.0);
+
+        let flow = 0;
+        if (value > 0 && head > 0) {
+            flow = Cd * Area * Math.sqrt(2 * g * head);
+        }
+
+        const flowEl = document.getElementById(`gate-flow-${id}`);
+        if (flowEl) flowEl.innerText = flow.toFixed(1);
+
+        const card = document.getElementById(`gate-card-${id}`);
+        const stream = document.getElementById(`stream-${id}`);
+        const particlesContainer = document.getElementById(`particles-${id}`);
+
+        if (value > 0) {
+            card.classList.add('open');
+            if (stream) stream.classList.add('active');
+            if (stream) stream.style.animationDuration = `${2 - (value / 100)}s`;
+
+            if (particlesContainer && particlesContainer.children.length < 5) {
+                createParticle(id);
+            }
+        } else {
+            card.classList.remove('open');
+            if (stream) stream.classList.remove('active');
+            if (particlesContainer) particlesContainer.innerHTML = '';
+        }
+    }
+
+    function createParticle(id) {
+        const container = document.getElementById(`particles-${id}`);
+        if (!container) return;
+
+        const p = document.createElement('div');
+        p.className = 'particle';
+        const size = Math.random() * 4 + 2;
+        p.style.width = `${size}px`;
+        p.style.height = `${size}px`;
+        p.style.top = `${Math.random() * 100}%`;
+        p.style.animation = `particleMove ${Math.random() * 1 + 0.5}s linear forwards`;
+        container.appendChild(p);
+
+        setTimeout(() => {
+            if (p.parentElement) p.remove();
+            const val = document.getElementById(`gate-${id}`).value;
+            if (val > 0) createParticle(id);
+        }, 1000);
+    }
+
+    function promptGatePosition(id, type) {
+        let msg = type === 'OPEN' ? "Enter target percentage to OPEN (0-100):" : "Enter target percentage to CLOSE (target 0 means fully closed):";
+        let input = prompt(msg, type === 'OPEN' ? "100" : "0");
+
+        if (input !== null) {
+            let val = parseInt(input);
+            if (!isNaN(val) && val >= 0 && val <= 100) {
+                document.getElementById(`gate-${id}`).value = val;
+                updateGateValue(id, val);
+                sendGateUpdate(id, val);
+            } else {
+                alert("Invalid input. Please enter a number between 0 and 100.");
+            }
+        }
+    }
+
+    function sendGateUpdate(id, val) {
+        socket.emit('update_gate', { gate_id: id, position: val });
+    }
+
+    function emergencyStop() {
+        if (confirm("CRITICAL: This will initiate emergency closure of all gates. A 10-second siren warning will sound first. Proceed?")) {
+            toggleSiren(true, 'emergency');
+            setTimeout(() => {
+                for (let i = 0; i < 8; i++) {
+                    const slider = document.getElementById(`gate-${i}`);
+                    slider.value = 0;
+                    updateGateValue(i, 0);
+                    sendGateUpdate(i, 0);
+                }
+                // Stop siren 5s after closure starts
+                setTimeout(() => toggleSiren(false), 5000);
+            }, 10000);
+        }
+    }
+
+    function masterStart() {
+        let input = prompt("MASTER START: Enter target percentage for ALL gates (0-100):", "50");
+        if (input !== null) {
+            let val = parseInt(input);
+            if (!isNaN(val) && val >= 0 && val <= 100) {
+                // If opening, trigger siren first
+                if (val > 0) {
+                    alert("SAFETY PROTOCOL: Siren activated. ALL GATES will open in 10 seconds. Evacuate downstream areas immediately!");
+                    toggleSiren(true, 'normal');
+
+                    setTimeout(() => {
+                        for (let i = 0; i < 8; i++) {
+                            const slider = document.getElementById(`gate-${i}`);
+                            slider.value = val;
+                            updateGateValue(i, val);
+                            sendGateUpdate(i, val);
+                        }
+                        // Stop siren 5s after opening starts
+                        setTimeout(() => toggleSiren(false), 5000);
+                    }, 10000);
+                } else {
+                    // Just closing, same safety protocol as emergency closure
+                    emergencyStop();
+                }
+            } else {
+                alert("Invalid input. Please enter a number between 0 and 100.");
+            }
+        }
+    }
+
+    let sirenActive = false;
+    function toggleSiren(forceActive = null, mode = 'normal') {
+        sirenActive = forceActive !== null ? forceActive : !sirenActive;
+        socket.emit('toggle_siren', { active: sirenActive, mode: mode });
+    }
+
+    socket.on('system_init', (data) => {
+        if (data && data.current) {
+            hydrateControls(data.current);
+        }
+    });
+
+    socket.on('system_update', (data) => {
+        if (data) {
+            hydrateControls(data);
+        }
+    });
+
+    const alarmAudio = new Audio('/static/audio/alarm.mp3');
+    const emergencyAudio = new Audio('/static/audio/factory_siren.mp3');
+    alarmAudio.loop = true;
+    emergencyAudio.loop = true;
+
+    let audioCtx = null;
+    let oscillator = null;
+
+    function playSiren(mode = 'normal') {
+        const audio = mode === 'emergency' ? emergencyAudio : alarmAudio;
+        // Try playing MP3 first
+        audio.play().catch(e => {
+            console.log("MP3 Playback blocked or failed, falling back to synth:", e);
+            playSynthSiren();
+        });
+    }
+
+    function playSynthSiren() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (oscillator) return;
+        oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        oscillator.type = 'sawtooth';
+        oscillator.frequency.setValueAtTime(300, audioCtx.currentTime);
+        gainNode.gain.setValueAtTime(0.05, audioCtx.currentTime);
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        oscillator.start();
+
+        let high = true;
+        const interval = setInterval(() => {
+            if (!oscillator) { clearInterval(interval); return; }
+            oscillator.frequency.exponentialRampToValueAtTime(high ? 900 : 300, audioCtx.currentTime + 0.5);
+            high = !high;
+        }, 600);
+    }
+
+    function stopSiren() {
+        alarmAudio.pause();
+        alarmAudio.currentTime = 0;
+        emergencyAudio.pause();
+        emergencyAudio.currentTime = 0;
+        if (oscillator) {
+            oscillator.stop();
+            oscillator.disconnect();
+            oscillator = null;
+        }
+    }
+
+    function hydrateControls(data) {
+        if (!data) return;
+        systemData = data;
+
+        // Auto-Spillway Badge
+        const autoBadge = document.getElementById('auto-spillway-badge');
+        if (data.auto_spillway_active) {
+            autoBadge.classList.remove('d-none');
+        } else {
+            autoBadge.classList.add('d-none');
+        }
+
+        const sirenBtn = document.getElementById('siren-btn');
+        sirenActive = data.siren_active;
+        if (sirenActive) {
+            sirenBtn.classList.add('btn-danger');
+            sirenBtn.classList.remove('btn-outline-warning');
+            sirenBtn.innerHTML = `<i class="bi bi-volume-up-fill me-2"></i> SIREN: ${data.siren_mode === 'emergency' ? 'EMERGENCY' : 'ACTIVE'}`;
+            playSiren(data.siren_mode);
+        } else {
+            sirenBtn.classList.remove('btn-danger');
+            sirenBtn.classList.add('btn-outline-warning');
+            sirenBtn.innerHTML = '<i class="bi bi-volume-up me-2"></i> SIREN: OFF';
+            stopSiren();
+        }
+
+        if (data.gates) {
+            data.gates.forEach((val, i) => {
+                const slider = document.getElementById(`gate-${i}`);
+                if (slider && document.activeElement !== slider) {
+                    slider.value = val;
+                    updateGateValue(i, val);
+                }
+            });
+        }
+    }
+</script>
+{% endblock %}

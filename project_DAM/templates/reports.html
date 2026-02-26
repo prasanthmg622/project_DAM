@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-md-4">
+        <div class="glass-card">
+            <h4 class="fw-bold mb-4">Generate Report</h4>
+            <form action="/api/reports/generate" method="POST">
+                <div class="mb-3">
+                    <label class="form-label text-muted small fw-bold">REPORT TYPE</label>
+                    <select class="form-select bg-dark text-white border-secondary">
+                        <option>Daily Discharge Summary</option>
+                        <option>Weekly Water Balance</option>
+                        <option>Gate Operation Audit</option>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label text-muted small fw-bold">DATE RANGE</label>
+                    <input type="date" class="form-control bg-dark text-white border-secondary" value="2026-02-26">
+                </div>
+                <button type="button" class="btn btn-primary w-100 fw-bold"
+                    onclick="alert('PDF Generated! (Simulated)')">
+                    <i class="bi bi-file-pdf me-2"></i> GENERATE PDF
+                </button>
+            </form>
+        </div>
+
+        <div class="glass-card mt-4">
+            <h5 class="fw-bold mb-3">System Constants</h5>
+            <div class="d-flex justify-content-between mb-2 small">
+                <span class="text-muted">Discharge Coeff (Cd)</span>
+                <span class="text-white">0.85</span>
+            </div>
+            <div class="d-flex justify-content-between mb-2 small">
+                <span class="text-muted">Gate Width</span>
+                <span class="text-white">5.0 m</span>
+            </div>
+            <div class="d-flex justify-content-between mb-2 small">
+                <span class="text-muted">Gravity (g)</span>
+                <span class="text-white">9.81 m/s²</span>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-8">
+        <div class="glass-card">
+            <h4 class="fw-bold mb-4">Historical Logs</h4>
+            <div class="table-responsive">
+                <table class="table table-dark table-hover mb-0">
+                    <thead class="text-muted small">
+                        <tr>
+                            <th>TIMESTAMP</th>
+                            <th>RESERVOIR (m)</th>
+                            <th>TOTAL DISCHARGE</th>
+                            <th>STATUS</th>
+                        </tr>
+                    </thead>
+                    <tbody id="history-table">
+                        <tr>
+                            <td class="text-muted">2026-02-26 09:30:00</td>
+                            <td>35.4m</td>
+                            <td>12.5 m³/s</td>
+                            <td><span class="badge bg-success">NOMINAL</span></td>
+                        </tr>
+                        <tr>
+                            <td class="text-muted">2026-02-26 09:15:00</td>
+                            <td>35.2m</td>
+                            <td>10.2 m³/s</td>
+                            <td><span class="badge bg-success">NOMINAL</span></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

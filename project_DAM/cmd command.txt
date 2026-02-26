@@ -1,0 +1,5 @@
+# Navigate to your project folder
+cd "c:\Users\system118\Desktop\OPERATION DAM"
+
+# Start the Flask server
+python app.py

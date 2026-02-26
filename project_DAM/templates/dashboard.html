@@ -1,0 +1,335 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="row row-cols-1 row-cols-md-5 g-4 mb-4">
+    <!-- Real-time Stats -->
+    <div class="col">
+        <div class="glass-card h-100">
+            <div class="text-muted small mb-2 text-uppercase fw-bold">Reservoir Level</div>
+            <div id="stat-reservoir" class="stat-value">--.-</div>
+            <div class="small text-muted mt-2">Max Capacity: 50.0m</div>
+            <div class="progress mt-3" style="height: 6px; background: rgba(255,255,255,0.1);">
+                <div id="reservoir-progress" class="progress-bar bg-primary" role="progressbar" style="width: 0%"></div>
+            </div>
+        </div>
+    </div>
+    <div class="col">
+        <div class="glass-card h-100">
+            <div class="text-muted small mb-2 text-uppercase fw-bold">Total Discharge</div>
+            <div id="stat-discharge" class="stat-value">--.-</div>
+            <div class="small text-muted mt-2">Unit: m³/s (Orifice Flow)</div>
+        </div>
+    </div>
+    <div class="col">
+        <div class="glass-card h-100">
+            <div class="text-muted small mb-2 text-uppercase fw-bold">Active Gates</div>
+            <div id="stat-gates" class="stat-value">0 / 8</div>
+            <div class="small text-muted mt-2">Position avg: --%</div>
+        </div>
+    </div>
+    <div class="col">
+        <div class="glass-card h-100">
+            <div class="text-muted small mb-2 text-uppercase fw-bold">Temperature</div>
+            <div id="stat-temp" class="stat-value">--.-</div>
+            <div class="small text-muted mt-2">System Sensors: Active</div>
+        </div>
+    </div>
+    <div class="col">
+        <div class="glass-card h-100 border-info" id="capacity-card">
+            <div class="text-muted small mb-2 text-uppercase fw-bold">Storage Capacity</div>
+            <div id="stat-capacity" class="stat-value">--.-%</div>
+            <div class="small text-muted mt-2">Critical: 95.0%</div>
+            <div class="progress mt-3" style="height: 6px; background: rgba(255,255,255,0.1);">
+                <div id="capacity-progress" class="progress-bar bg-info" role="progressbar" style="width: 0%"></div>
+            </div>
+        </div>
+    </div>
+    <div class="col">
+        <div class="glass-card h-100 border-warning" id="siren-card" style="transition: all 0.5s ease;">
+            <div class="text-muted small mb-2 text-uppercase fw-bold">Emergency Siren</div>
+            <div id="stat-siren" class="stat-value" style="font-size: 1.5rem;">OFF</div>
+            <div class="small text-muted mt-2" id="siren-detail">Safety Buzzer</div>
+        </div>
+    </div>
+</div>
+
+<!-- Auto-Spillway Banner -->
+<div id="auto-spillway-banner"
+    class="alert alert-danger d-none animate__animated animate__pulse animate__infinite mt-4 py-3 border-0 glass-card"
+    style="background: rgba(220, 53, 69, 0.2); backdrop-filter: blur(10px);">
+    <div class="d-flex align-items-center justify-content-center gap-3">
+        <i class="bi bi-exclamation-triangle-fill fs-3"></i>
+        <div class="text-center">
+            <h5 class="mb-0 fw-bold">AUTO-SPILLWAY PROTOCOL ACTIVE</h5>
+            <small>Autonomous water release in progress to prevent dam breach</small>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-12">
+        <div class="glass-card">
+            <h5 class="fw-bold mb-4">Gate Flow Status Overview</h5>
+            <div class="d-flex justify-content-between gap-2 overflow-auto pb-2">
+                {% for i in range(8) %}
+                <div class="text-center" style="min-width: 100px;">
+                    <small class="text-muted d-block mb-2">GATE {{ i + 1 }}</small>
+                    <div class="gate-mini-visual glass-card p-0"
+                        style="height: 60px; overflow: hidden; border-radius: 8px;">
+                        <div id="mini-gate-{{ i }}"
+                            style="height: 0%; width: 100%; background: var(--primary-color); position: absolute; bottom: 0; transition: height 0.5s ease;">
+                        </div>
+                        <div class="water-flow-container m-0 border-0 h-100" style="background: transparent;">
+                            <div class="water-stream" id="mini-stream-{{ i }}"></div>
+                        </div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-8">
+        <div class="glass-card mb-4" style="height: 400px;">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h5 class="mb-0 fw-bold underline">Water Level Trend</h5>
+                <div class="badge bg-primary">Live Updates</div>
+            </div>
+            <canvas id="levelChart"></canvas>
+        </div>
+        <div class="glass-card" style="height: 400px;">
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <h5 class="mb-0 fw-bold">Discharge Analysis</h5>
+                <div class="badge bg-secondary">Real-time Calculated</div>
+            </div>
+            <canvas id="dischargeChart"></canvas>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="glass-card h-100">
+            <h5 class="mb-4 fw-bold">Safety Alarms</h5>
+            <div id="alarm-list" class="list-group list-group-flush" style="max-height: 700px; overflow-y: auto;">
+                <div class="text-center py-5 text-muted">
+                    <i class="bi bi-shield-check fs-1"></i>
+                    <p class="mt-2">System Status: Nominal</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const socket = io();
+    const ctxLevel = document.getElementById('levelChart').getContext('2d');
+    const ctxDischarge = document.getElementById('dischargeChart').getContext('2d');
+
+    const chartConfig = (label, color) => ({
+        type: 'line',
+        data: {
+            labels: [],
+            datasets: [{
+                label: label,
+                data: [],
+                borderColor: color,
+                backgroundColor: color + '22',
+                fill: true,
+                tension: 0.4,
+                borderWidth: 3,
+                pointRadius: 0
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                y: { grid: { color: 'rgba(255,255,255,0.05)' }, ticks: { color: '#a0a0a0' } },
+                x: { grid: { display: false }, ticks: { color: '#a0a0a0' } }
+            },
+            plugins: { legend: { display: false } }
+        }
+    });
+
+    const levelChart = new Chart(ctxLevel, chartConfig('Reservoir Level (m)', '#00d2ff'));
+    const dischargeChart = new Chart(ctxDischarge, chartConfig('Discharge (m³/s)', '#00ff88'));
+
+    socket.on('system_init', (data) => {
+        // Hydrate charts with history
+        if (data.history && data.history.length > 0) {
+            const labels = data.history.map(h => new Date(h.timestamp).toLocaleTimeString());
+
+            levelChart.data.labels = labels;
+            levelChart.data.datasets[0].data = data.history.map(h => h.reservoir_level_m);
+            levelChart.update();
+
+            dischargeChart.data.labels = labels;
+            dischargeChart.data.datasets[0].data = data.history.map(h => h.total_discharge_m3s);
+            dischargeChart.update();
+        }
+
+        updateUI(data.current);
+    });
+
+    socket.on('system_update', (data) => {
+        updateUI(data);
+
+        // Update Charts
+        const time = new Date().toLocaleTimeString();
+        [levelChart, dischargeChart].forEach(chart => {
+            if (chart.data.labels.length > 50) {
+                chart.data.labels.shift();
+                chart.data.datasets[0].data.shift();
+            }
+        });
+
+        levelChart.data.labels.push(time);
+        levelChart.data.datasets[0].data.push(data.reservoir_level);
+        levelChart.update();
+
+        dischargeChart.data.labels.push(time);
+        dischargeChart.data.datasets[0].data.push(data.total_discharge);
+        dischargeChart.update();
+    });
+
+    const alarmAudio = new Audio('/static/audio/alarm.mp3');
+    const emergencyAudio = new Audio('/static/audio/factory_siren.mp3');
+    alarmAudio.loop = true;
+    emergencyAudio.loop = true;
+
+    let audioCtx = null;
+    let oscillator = null;
+
+    function playSiren(mode = 'normal') {
+        const audio = mode === 'emergency' ? emergencyAudio : alarmAudio;
+
+        audio.play().catch(e => {
+            console.log("MP3 Blocked, using fallback");
+            playSynthSiren();
+        });
+    }
+
+    function playSynthSiren() {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (oscillator) return;
+
+        oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+
+        oscillator.type = 'sawtooth';
+        oscillator.frequency.setValueAtTime(300, audioCtx.currentTime);
+        gainNode.gain.setValueAtTime(0.08, audioCtx.currentTime);
+
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        oscillator.start();
+
+        // Vary frequency for siren effect
+        let high = true;
+        const interval = setInterval(() => {
+            if (!oscillator) {
+                clearInterval(interval);
+                return;
+            }
+            oscillator.frequency.exponentialRampToValueAtTime(high ? 900 : 300, audioCtx.currentTime + 0.5);
+            high = !high;
+        }, 600);
+    }
+
+    function stopSiren() {
+        alarmAudio.pause();
+        alarmAudio.currentTime = 0;
+        emergencyAudio.pause();
+        emergencyAudio.currentTime = 0;
+        if (oscillator) {
+            oscillator.stop();
+            oscillator.disconnect();
+            oscillator = null;
+        }
+    }
+
+    function updateUI(data) {
+        document.getElementById('stat-reservoir').innerText = data.reservoir_level.toFixed(1) + 'm';
+        document.getElementById('stat-discharge').innerText = data.total_discharge.toFixed(1);
+        document.getElementById('stat-temp').innerText = data.temperature.toFixed(1) + '°C';
+
+        const activeGates = data.gates.filter(g => g > 0).length;
+        document.getElementById('stat-gates').innerText = `${activeGates} / 8`;
+
+        const progress = (data.reservoir_level / 50.0) * 100;
+        document.getElementById('reservoir-progress').style.width = progress + '%';
+
+        // Update Storage Capacity
+        const capacityVal = document.getElementById('stat-capacity');
+        const capacityBar = document.getElementById('capacity-progress');
+        capacityVal.innerText = progress.toFixed(1) + '%';
+        capacityBar.style.width = progress + '%';
+
+        if (progress >= 95.0) {
+            capacityBar.classList.replace('bg-info', 'bg-danger');
+            document.getElementById('capacity-card').classList.add('border-danger');
+        } else {
+            capacityBar.classList.replace('bg-danger', 'bg-info');
+            document.getElementById('capacity-card').classList.remove('border-danger');
+        }
+
+        // Update Auto-Spillway Banner
+        const banner = document.getElementById('auto-spillway-banner');
+        if (data.auto_spillway_active) {
+            banner.classList.remove('d-none');
+        } else {
+            banner.classList.add('d-none');
+        }
+
+        // Update Siren Status
+        const sirenCard = document.getElementById('siren-card');
+        const sirenStat = document.getElementById('stat-siren');
+        const sirenDetail = document.getElementById('siren-detail');
+
+        if (data.siren_active) {
+            sirenCard.classList.add('bg-danger', 'pulse-siren');
+            sirenStat.innerText = data.siren_mode === 'emergency' ? 'EMERGENCY' : 'ACTIVE';
+            sirenDetail.innerText = data.auto_spillway_active ? 'AUTO-PROTECT MODE' : 'Safety Buzzer';
+            playSiren(data.siren_mode);
+        } else {
+            sirenCard.classList.remove('bg-danger', 'pulse-siren');
+            sirenStat.innerText = 'OFF';
+            sirenDetail.innerText = 'Safety Buzzer';
+            stopSiren();
+        }
+
+        // Update Mini Gates
+        data.gates.forEach((val, i) => {
+            const mini = document.getElementById(`mini-gate-${i}`);
+            const stream = document.getElementById(`mini-stream-${i}`);
+            if (mini) mini.style.height = val + '%';
+            if (stream) {
+                if (val > 0) {
+                    stream.classList.add('active');
+                    stream.style.animationDuration = `${2 - (val / 100)}s`;
+                } else {
+                    stream.classList.remove('active');
+                }
+            }
+        });
+    }
+
+    socket.on('alarm', (alarm) => {
+        const alarmList = document.getElementById('alarm-list');
+        const alarmDiv = document.createElement('div');
+        alarmDiv.className = `list-group-item bg-transparent border-0 mb-2 p-3 glass-card ${alarm.severity === 'CRITICAL' ? 'border-danger' : 'border-warning'}`;
+        alarmDiv.innerHTML = `
+            <div class="d-flex w-100 justify-content-between">
+                <h6 class="mb-1 ${alarm.severity === 'CRITICAL' ? 'text-danger' : 'text-warning'} fw-bold">${alarm.severity}</h6>
+                <small class="text-muted">${new Date().toLocaleTimeString()}</small>
+            </div>
+            <p class="mb-1 small">${alarm.message}</p>
+        `;
+        alarmList.prepend(alarmDiv);
+
+        if (alarmList.children.length > 5) alarmList.lastElementChild.remove();
+    });
+</script>
+{% endblock %}
